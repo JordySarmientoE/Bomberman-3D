@@ -1,6 +1,15 @@
 {
-  "name": "unit-backend",
+  "name": "bomberman3d-backend",
   "version": "1.0.0",
+  "description": "Bomberman 3D - Backend API with NestJS and AWS Lambda",
+  "author": "Jordy Sarmiento",
+  "license": "MIT",
+  "keywords": ["bomberman", "game", "nestjs", "aws-lambda", "serverless", "dynamodb"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-username/bomberman-3d.git",
+    "directory": "unit-backend"
+  },
   "scripts": {
     "dev": "ts-node -r tsconfig-paths/register src/main.ts",
     "build": "tsc",

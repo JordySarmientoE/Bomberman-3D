@@ -52,10 +52,13 @@ export const App: React.FC = () => {
         <PlayerSetupScreen onStart={handleStart} onBack={() => setScreen('menu')} />
       )}
       {screen === 'game' && (
-        <div style={{ position: 'relative', width: '100vw', height: '100vh', background: '#16213e', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div id="game-container" style={{ width: `${13 * 48}px`, height: `${11 * 48}px` }} />
+        <>
+          <div
+            id="game-container"
+            style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', background: '#0a0f1e' }}
+          />
           <HUDOverlay />
-        </div>
+        </>
       )}
       {screen === 'gameover' && gameResult && (
         <GameOverScreen

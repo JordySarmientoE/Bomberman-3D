@@ -3,21 +3,21 @@ import { LevelConfig, DifficultyLevel, BlockType } from '../../types/game.types'
 const LEVELS: LevelConfig[] = [
   {
     levelNumber: 1,
-    mapGrid: generateGrid(13, 11, 0.3),
+    mapGrid: generateGrid(19, 15, 0.3),
     enemyCount: 2,
     difficulty: 'EASY',
     powerUpProbability: 0.3,
   },
   {
     levelNumber: 2,
-    mapGrid: generateGrid(13, 11, 0.35),
+    mapGrid: generateGrid(19, 15, 0.35),
     enemyCount: 3,
     difficulty: 'MEDIUM',
     powerUpProbability: 0.25,
   },
   {
     levelNumber: 3,
-    mapGrid: generateGrid(13, 11, 0.4),
+    mapGrid: generateGrid(19, 15, 0.4),
     enemyCount: 4,
     difficulty: 'HARD',
     powerUpProbability: 0.2,
