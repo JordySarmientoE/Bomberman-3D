@@ -14,9 +14,12 @@ export class BombManager {
   }
 
   placeBomb(owner: string, position: GridPosition, range: number): string | null {
-    const ownerBombs = [...this.bombs.values()].filter(b => b.owner === owner)
-    return null // límite verificado externamente por PlayerController
-    void ownerBombs
+    const occupied = [...this.bombs.values()].some(
+      (b) => b.position.x === position.x && b.position.y === position.y,
+    )
+    if (occupied) return null
+    void owner
+    return this.placeBombForced(owner, position, range)
   }
 
   placeBombForced(owner: string, position: GridPosition, range: number, fuseMs = 3000): string {

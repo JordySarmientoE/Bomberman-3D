@@ -1,7 +1,7 @@
 export interface GridPosition { x: number; y: number }
 
 export type BlockType = 'EMPTY' | 'WALL' | 'DESTRUCTIBLE' | 'POWERUP'
-export type PowerUpType = 'BOMB_RANGE' | 'BOMB_COUNT' | 'SPEED' | 'SHIELD'
+export type PowerUpType = 'BOMB_RANGE' | 'BOMB_COUNT' | 'SPEED'
 export type DifficultyLevel = 'EASY' | 'MEDIUM' | 'HARD'
 export type GamePhase = 'MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER' | 'VICTORY'
 
@@ -13,8 +13,6 @@ export interface PlayerState {
   activeBombs: number
   bombRange: number
   speed: number
-  hasShield: boolean
-  shieldRemainingMs: number
   isAlive: boolean
 }
 

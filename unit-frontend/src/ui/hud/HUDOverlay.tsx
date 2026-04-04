@@ -17,7 +17,6 @@ export const HUDOverlay: React.FC = () => {
             <span>P{p.id}</span>
             <span data-testid={`hud-lives-player${p.id}`}>❤️ {p.lives}</span>
             <span>💣 {p.maxBombs - p.activeBombs}</span>
-            {p.hasShield && <span>🛡️</span>}
           </div>
         ))}
       </div>

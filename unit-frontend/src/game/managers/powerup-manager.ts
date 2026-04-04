@@ -5,11 +5,10 @@ interface PowerUpOnMap {
   type: PowerUpType
 }
 
-const POWERUP_TYPES: PowerUpType[] = ['BOMB_RANGE', 'BOMB_COUNT', 'SPEED', 'SHIELD']
+const POWERUP_TYPES: PowerUpType[] = ['BOMB_RANGE', 'BOMB_COUNT', 'SPEED']
 
 export class PowerUpManager {
   private powerUps: PowerUpOnMap[] = []
-  private shieldTimers: Map<number, number> = new Map() // playerId → remainingMs
 
   spawnAt(position: GridPosition, probability: number): void {
     if (Math.random() > probability) return
@@ -36,28 +35,10 @@ export class PowerUpManager {
       case 'SPEED':
         player.speed = Math.min(player.speed + 0.5, 4)
         break
-      case 'SHIELD':
-        player.hasShield = true
-        player.shieldRemainingMs = 5000
-        this.shieldTimers.set(player.id, 5000)
-        break
     }
   }
 
-  update(deltaMs: number, players: PlayerState[]): void {
-    for (const player of players) {
-      if (!player.hasShield) continue
-      const remaining = (this.shieldTimers.get(player.id) ?? 0) - deltaMs
-      if (remaining <= 0) {
-        player.hasShield = false
-        player.shieldRemainingMs = 0
-        this.shieldTimers.delete(player.id)
-      } else {
-        player.shieldRemainingMs = remaining
-        this.shieldTimers.set(player.id, remaining)
-      }
-    }
-  }
+  update(_deltaMs: number, _players: PlayerState[]): void {}
 
   getPowerUps(): PowerUpOnMap[] {
     return [...this.powerUps]

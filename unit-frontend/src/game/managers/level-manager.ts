@@ -1,23 +1,22 @@
 import { LevelConfig, DifficultyLevel, BlockType } from '../../types/game.types'
 
-const LEVELS: LevelConfig[] = [
+type LevelBlueprint = Omit<LevelConfig, 'mapGrid'>
+
+const LEVELS: LevelBlueprint[] = [
   {
     levelNumber: 1,
-    mapGrid: generateGrid(19, 15, 0.3),
     enemyCount: 2,
     difficulty: 'EASY',
     powerUpProbability: 0.3,
   },
   {
     levelNumber: 2,
-    mapGrid: generateGrid(19, 15, 0.35),
     enemyCount: 3,
     difficulty: 'MEDIUM',
     powerUpProbability: 0.25,
   },
   {
     levelNumber: 3,
-    mapGrid: generateGrid(19, 15, 0.4),
     enemyCount: 4,
     difficulty: 'HARD',
     powerUpProbability: 0.2,
@@ -50,6 +49,7 @@ function generateGrid(cols: number, rows: number, destructibleRatio: number): Bl
   clearSpawn(grid, cols - 2, 1)
   // Enemigo 2: esquina inferior izquierda (1, rows-2)
   clearSpawn(grid, 1, rows - 2)
+  seedBreakableTargets(grid, cols, rows)
 
   return grid
 }
@@ -68,6 +68,25 @@ function clearSpawn(grid: BlockType[][], sx: number, sy: number) {
   }
 }
 
+function seedBreakableTargets(grid: BlockType[][], cols: number, rows: number) {
+  const targets = [
+    { x: 3, y: 1 },
+    { x: 1, y: 3 },
+    { x: cols - 4, y: 1 },
+    { x: cols - 2, y: 3 },
+    { x: 1, y: rows - 4 },
+    { x: 3, y: rows - 2 },
+    { x: cols - 4, y: rows - 2 },
+    { x: cols - 2, y: rows - 4 },
+  ]
+
+  for (const { x, y } of targets) {
+    if (grid[y]?.[x] === 'EMPTY') {
+      grid[y]![x] = 'DESTRUCTIBLE'
+    }
+  }
+}
+
 export class LevelManager {
   private currentLevel = 0
 
@@ -77,15 +96,23 @@ export class LevelManager {
 
   loadLevel(levelNumber: number): LevelConfig {
     const idx = levelNumber - 1
-    const config = LEVELS[idx]
-    if (!config) throw new Error(`Nivel ${levelNumber} no existe`)
+    const blueprint = LEVELS[idx]
+    if (!blueprint) throw new Error(`Nivel ${levelNumber} no existe`)
     this.currentLevel = idx
-    return config
+    return {
+      ...blueprint,
+      mapGrid: generateGrid(19, 15, this.getDestructibleRatio(blueprint.levelNumber)),
+    }
   }
 
   nextLevel(): LevelConfig | null {
     const next = this.currentLevel + 1
-    return LEVELS[next] ?? null
+    const blueprint = LEVELS[next]
+    if (!blueprint) return null
+    return {
+      ...blueprint,
+      mapGrid: generateGrid(19, 15, this.getDestructibleRatio(blueprint.levelNumber)),
+    }
   }
 
   getDifficultyConfig(level: number): { aiDecisionIntervalMs: number } {
@@ -96,5 +123,10 @@ export class LevelManager {
 
   getTotalLevels(): number {
     return LEVELS.length
+  }
+
+  private getDestructibleRatio(levelNumber: number): number {
+    const ratios: Record<number, number> = { 1: 0.3, 2: 0.35, 3: 0.4 }
+    return ratios[levelNumber] ?? 0.3
   }
 }

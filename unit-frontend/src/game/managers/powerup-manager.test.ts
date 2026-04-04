@@ -5,7 +5,7 @@ import { PlayerState } from '../../types/game.types'
 const makePlayer = (): PlayerState => ({
   id: 1, position: { x: 0, y: 0 }, lives: 3,
   maxBombs: 1, activeBombs: 0, bombRange: 1,
-  speed: 2, hasShield: false, shieldRemainingMs: 0, isAlive: true,
+  speed: 2, isAlive: true,
 })
 
 describe('PowerUpManager', () => {
@@ -32,15 +32,5 @@ describe('PowerUpManager', () => {
     const player = makePlayer()
     const result = pm.collect({ x: 5, y: 5 }, player)
     expect(result).toBeNull()
-  })
-
-  it('expira el escudo tras el tiempo configurado', () => {
-    const pm = new PowerUpManager()
-    const player = makePlayer()
-    player.hasShield = true
-    player.shieldRemainingMs = 100
-    ;(pm as unknown as { shieldTimers: Map<number, number> }).shieldTimers.set(1, 100)
-    pm.update(150, [player])
-    expect(player.hasShield).toBe(false)
   })
 })

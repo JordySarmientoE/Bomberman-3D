@@ -44,6 +44,15 @@ describe('BombManager', () => {
     expect(bm.getActiveBombsFor('p2')).toBe(0)
   })
 
+  it('no permite apilar bombas en la misma celda', () => {
+    const bm = new BombManager(vi.fn())
+    const first = bm.placeBombForced('p1', { x: 1, y: 1 }, 2, 5000)
+    expect(first).toBeTruthy()
+
+    const duplicate = bm.placeBomb('p2', { x: 1, y: 1 }, 2)
+    expect(duplicate).toBeNull()
+  })
+
   it('reacción en cadena: bomba en rango de explosión detona', () => {
     const cb = vi.fn()
     const bm = new BombManager(cb)

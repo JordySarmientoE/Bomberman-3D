@@ -5,9 +5,9 @@ const TILE = 1
 const WALL_H = 1
 const FLOOR_H = 0.1
 
-// Cámara tercera persona — offset detrás y arriba del jugador (estilo RE)
-const CAM_OFFSET = new THREE.Vector3(0, 2.2, -3.5)
-const CAM_LOOK_OFFSET = new THREE.Vector3(0, 0.5, 2)
+const CAM_BACK_OFFSET = new THREE.Vector3(0, 3.2, -4.6)
+const CAM_LOOK_AHEAD = 2.8
+const CAM_LOOK_HEIGHT = 0.9
 
 const MAT = {
   floor:        new THREE.MeshLambertMaterial({ color: 0x1e293b }),
@@ -26,14 +26,12 @@ const MAT = {
   puRange:      new THREE.MeshLambertMaterial({ color: 0xdc2626, emissive: 0xdc2626, emissiveIntensity: 0.4 }),
   puCount:      new THREE.MeshLambertMaterial({ color: 0x7c3aed, emissive: 0x7c3aed, emissiveIntensity: 0.4 }),
   puSpeed:      new THREE.MeshLambertMaterial({ color: 0x0891b2, emissive: 0x0891b2, emissiveIntensity: 0.4 }),
-  puShield:     new THREE.MeshLambertMaterial({ color: 0x059669, emissive: 0x059669, emissiveIntensity: 0.4 }),
 }
 
 const PU_MAT: Record<PowerUpType, THREE.MeshLambertMaterial> = {
   BOMB_RANGE: MAT.puRange,
   BOMB_COUNT: MAT.puCount,
   SPEED:      MAT.puSpeed,
-  SHIELD:     MAT.puShield,
 }
 
 export class ThreeRenderer {
@@ -46,6 +44,7 @@ export class ThreeRenderer {
   private camPos = new THREE.Vector3()          // posición suavizada de la cámara
   private camLook = new THREE.Vector3()         // punto de mira suavizado
   private facing = new THREE.Vector3(0, 0, 1)  // dirección de movimiento
+  private cameraSnapBoost = 0
 
   private animFrame = 0
   private lastTime = 0
@@ -156,6 +155,13 @@ export class ThreeRenderer {
     if (this.tileMeshes[z]) this.tileMeshes[z]![x] = mesh
   }
 
+  clearDynamicEntities() {
+    this.entityMeshes.forEach((obj) => this.scene.remove(obj))
+    this.entityMeshes.clear()
+    this.animCallbacks.clear()
+    this.pendingRemoval = []
+  }
+
   // ─── Jugadores ──────────────────────────────────────────────────────────────
 
   addPlayer(id: string, x: number, z: number, playerIndex: number) {
@@ -210,9 +216,9 @@ export class ThreeRenderer {
     if (playerIndex === 0) {
       this.playerPivot.position.set(x, 0, z)
       this.scene.add(this.playerPivot)
-      // Inicializar posición de cámara
-      this.camPos.copy(this.playerPivot.position).add(CAM_OFFSET)
-      this.camLook.copy(this.playerPivot.position).add(CAM_LOOK_OFFSET)
+      const initialPos = new THREE.Vector3(x, 0, z)
+      this.camPos.copy(initialPos).add(CAM_BACK_OFFSET)
+      this.camLook.set(x, CAM_LOOK_HEIGHT, z + CAM_LOOK_AHEAD)
     }
 
     // Animación idle: bob
@@ -226,37 +232,34 @@ export class ThreeRenderer {
   // ─── Cámara tercera persona ──────────────────────────────────────────────────
 
   updatePlayerCamera(x: number, z: number, dx: number, dz: number) {
-    // Mover pivot al jugador
-    this.playerPivot.position.set(x, 0, z)
-
-    // Actualizar dirección de cara si hay movimiento
     if (dx !== 0 || dz !== 0) {
       this.facing.set(dx, 0, dz).normalize()
-      // Rotar el mesh del jugador 1 hacia la dirección de movimiento
+      this.cameraSnapBoost = 1
+
       const p1 = this.entityMeshes.get('player1')
       if (p1) {
         const angle = Math.atan2(dx, dz)
         p1.rotation.y = angle
       }
     }
+    this.applyCameraPose(x, z)
+  }
 
-    // Calcular posición ideal de cámara: detrás y arriba del jugador
-    // Rotar el offset según la dirección de movimiento
+  private applyCameraPose(x: number, z: number) {
+    this.playerPivot.position.set(x, 0, z)
     const angle = Math.atan2(this.facing.x, this.facing.z)
-    const rotMatrix = new THREE.Matrix4().makeRotationY(angle)
-    const idealOffset = CAM_OFFSET.clone().applyMatrix4(rotMatrix)
-    const idealPos = new THREE.Vector3(x, 0, z).add(idealOffset)
-
-    // Punto de mira: delante del jugador
+    const rotatedOffset = CAM_BACK_OFFSET.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), angle)
+    const idealPos = new THREE.Vector3(x, 0, z).add(rotatedOffset)
     const idealLook = new THREE.Vector3(
-      x + this.facing.x * 2.5,
-      0.6,
-      z + this.facing.z * 2.5,
+      x + this.facing.x * CAM_LOOK_AHEAD,
+      CAM_LOOK_HEIGHT,
+      z + this.facing.z * CAM_LOOK_AHEAD,
     )
+    const followLerp = this.cameraSnapBoost > 0 ? 0.45 : 0.22
 
-    // Lerp suave
-    this.camPos.lerp(idealPos, 0.12)
-    this.camLook.lerp(idealLook, 0.12)
+    this.camPos.lerp(idealPos, followLerp)
+    this.camLook.lerp(idealLook, followLerp)
+    this.cameraSnapBoost = Math.max(0, this.cameraSnapBoost - 0.12)
 
     this.camera.position.copy(this.camPos)
     this.camera.lookAt(this.camLook)
@@ -449,7 +452,7 @@ export class ThreeRenderer {
     if (type === 'BOMB_RANGE')      symbol = new THREE.Mesh(new THREE.OctahedronGeometry(0.22), mat)
     else if (type === 'BOMB_COUNT') symbol = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), mat)
     else if (type === 'SPEED')      symbol = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.38, 6), mat)
-    else                            symbol = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.065, 8, 12), mat)
+    else                            symbol = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.38, 6), mat)
 
     symbol.position.y = 0.42; symbol.castShadow = true
     group.add(symbol)
@@ -483,8 +486,13 @@ export class ThreeRenderer {
         transparent: true, opacity: 1,
       })
       expMats.push(mat)
-      group.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.65, 0.88), mat), { position: new THREE.Vector3(cell.x, 0.33, cell.z) }))
-      group.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.1, 0.22), mat), { position: new THREE.Vector3(cell.x, 0.55, cell.z) }))
+      const blastBase = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.65, 0.88), mat)
+      blastBase.position.set(cell.x, 0.33, cell.z)
+      group.add(blastBase)
+
+      const blastColumn = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.1, 0.22), mat)
+      blastColumn.position.set(cell.x, 0.55, cell.z)
+      group.add(blastColumn)
     }
 
     const light = new THREE.PointLight(0xff4400, 5, 6)
@@ -620,6 +628,11 @@ export class ThreeRenderer {
       this.lastTime = now
 
       this.animCallbacks.forEach(cb => cb(delta))
+
+      const player1 = this.entityMeshes.get('player1')
+      if (player1) {
+        this.applyCameraPose(player1.position.x, player1.position.z)
+      }
 
       if (this.pendingRemoval.length > 0) {
         this.pendingRemoval.forEach(id => this.removeEntity(id))

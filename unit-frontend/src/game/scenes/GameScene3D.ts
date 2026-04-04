@@ -24,6 +24,8 @@ interface PlayerLocal {
   moveTimer: number
   moveRepeatTimer: number
   lastDir: { dx: number; dy: number } | null
+  inputBasis: { x: number; z: number } | null
+  inputSignature: string
   bombPressed: boolean
 }
 
@@ -31,6 +33,9 @@ interface EnemyLocal {
   state: EnemyState
   entityId: string
   aiTimer: number
+  lastBombPosition: GridPosition | null
+  bombRange: number
+  escapePath: Array<{ dx: number; dy: number }>
 }
 
 const PLAYER_KEYS: KeyMap[] = [
@@ -53,6 +58,8 @@ export class GameScene3D {
   private score = 0
   private gameOver = false
   private keysDown: Set<string> = new Set()
+  private handleKeyDown = (e: KeyboardEvent) => this.keysDown.add(e.code)
+  private handleKeyUp = (e: KeyboardEvent) => this.keysDown.delete(e.code)
 
   constructor(container: HTMLElement, config: GameStartConfig) {
     this.config = config
@@ -64,8 +71,8 @@ export class GameScene3D {
   }
 
   private setupInput() {
-    window.addEventListener('keydown', e => this.keysDown.add(e.code))
-    window.addEventListener('keyup', e => this.keysDown.delete(e.code))
+    window.addEventListener('keydown', this.handleKeyDown)
+    window.addEventListener('keyup', this.handleKeyUp)
   }
 
   private isDown(code: string) { return this.keysDown.has(code) }
@@ -73,9 +80,10 @@ export class GameScene3D {
   private loadLevel(num: number) {
     this.levelConfig = this.levelManager.loadLevel(num)
     this.grid = this.levelConfig.mapGrid.map(row => [...row])
-    this.bombManager = new BombManager((cells, _owner) => this.handleExplosion(cells))
+    this.bombManager = new BombManager((cells, owner) => this.handleExplosion(cells, owner))
     this.powerUpManager = new PowerUpManager()
     this.puMap.clear()
+    this.renderer.clearDynamicEntities()
     this.players = []
     this.enemies = []
     this.gameOver = false
@@ -94,15 +102,15 @@ export class GameScene3D {
     for (let i = 0; i < this.config.playerCount; i++) {
       const pos = spawns[i]!
       const state: PlayerState = {
-        id: (i + 1) as 1 | 2, position: { ...pos }, lives: 3,
+        id: (i + 1) as 1 | 2, position: { ...pos }, lives: 1,
         maxBombs: 1, activeBombs: 0, bombRange: 2, speed: 2,
-        hasShield: false, shieldRemainingMs: 0, isAlive: true,
+        isAlive: true,
       }
       const entityId = `player${i + 1}`
       this.renderer.addPlayer(entityId, pos.x, pos.y, i)
       this.players.push({
         state, entityId, keys: PLAYER_KEYS[i]!,
-        moveTimer: 0, moveRepeatTimer: 0, lastDir: null, bombPressed: false,
+        moveTimer: 0, moveRepeatTimer: 0, lastDir: null, inputBasis: null, inputSignature: '', bombPressed: false,
       })
     }
   }
@@ -116,7 +124,14 @@ export class GameScene3D {
         isAlive: true, difficulty: this.levelConfig.difficulty,
       }
       this.renderer.addEnemy(state.id, pos.x, pos.y)
-      this.enemies.push({ state, entityId: state.id, aiTimer: 0 })
+      this.enemies.push({
+        state,
+        entityId: state.id,
+        aiTimer: 0,
+        lastBombPosition: null,
+        bombRange: 2,
+        escapePath: [],
+      })
     }
   }
 
@@ -133,8 +148,8 @@ export class GameScene3D {
   }
 
   private updatePlayers(deltaMs: number) {
-    const FIRST_DELAY = 120
-    const REPEAT_MS = 110
+    const FIRST_DELAY = 90
+    const REPEAT_MS = 95
 
     for (const p of this.players) {
       if (!p.state.isAlive) continue
@@ -146,20 +161,24 @@ export class GameScene3D {
       else if (this.isDown(p.keys.left))  inputX = -1
       else if (this.isDown(p.keys.right)) inputX =  1
 
-      // Para jugador 1: transformar input según orientación de la cámara
       let dx = inputX, dy = inputZ
       if (p.state.id === 1 && (inputX !== 0 || inputZ !== 0)) {
-        const f = this.renderer.getFacing()
-        // Vector "adelante" de la cámara (proyectado en XZ)
-        const fwdX = f.x, fwdZ = f.z
-        // Vector "derecha" de la cámara (perpendicular al facing)
-        const rightX = fwdZ, rightZ = -fwdX
+        const signature = `${inputX},${inputZ}`
+        if (p.inputSignature !== signature || !p.inputBasis) {
+          const f = this.renderer.getFacing()
+          p.inputBasis = { x: f.x, z: f.z }
+          p.inputSignature = signature
+        }
 
-        // Combinar: inputZ mueve en dirección de la cámara, inputX mueve a los lados
+        const f = p.inputBasis
+        const fwdX = f.x
+        const fwdZ = f.z
+        const rightX = -fwdZ
+        const rightZ = fwdX
+
         const worldX = fwdX * (-inputZ) + rightX * inputX
         const worldZ = fwdZ * (-inputZ) + rightZ * inputX
 
-        // Redondear al eje dominante (movimiento en cuadrícula)
         if (Math.abs(worldX) >= Math.abs(worldZ)) {
           dx = worldX > 0 ? 1 : -1
           dy = 0
@@ -175,6 +194,10 @@ export class GameScene3D {
       if (moving) {
         const dirChanged = !p.lastDir || p.lastDir.dx !== dx || p.lastDir.dy !== dy
         if (dirChanged) {
+          if (p.state.id === 1) {
+            // Permite girar/cambiar la camara aunque el tile de destino este bloqueado.
+            this.renderer.updatePlayerCamera(p.state.position.x, p.state.position.y, dx, dy)
+          }
           const moved = this.tryMove(p, dx, dy)
           if (moved) playFootstep()
           p.moveTimer = repeatInterval
@@ -193,6 +216,8 @@ export class GameScene3D {
         }
       } else {
         p.lastDir = null
+        p.inputBasis = null
+        p.inputSignature = ''
         p.moveTimer = 0
         p.moveRepeatTimer = 0
       }
@@ -222,9 +247,9 @@ export class GameScene3D {
     if (!block || block === 'WALL' || block === 'DESTRUCTIBLE') return false
     if (this.bombManager.getBombs().some(b => b.position.x === nx && b.position.y === ny)) return false
     p.state.position = { x: nx, y: ny }
-    this.renderer.moveEntitySmooth(p.entityId, nx, ny)
+    this.renderer.moveEntitySmooth(p.entityId, nx, ny, p.state.id === 1 ? 16 : 14)
 
-    // Actualizar cámara primera persona solo para jugador 1
+    // Actualizar camara tercera persona solo para jugador 1
     if (p.state.id === 1) {
       this.renderer.updatePlayerCamera(nx, ny, dx, dy)
     }
@@ -232,8 +257,13 @@ export class GameScene3D {
   }
 
   private placeBomb(p: PlayerLocal) {
-    if (this.bombManager.getActiveBombsFor(`p${p.state.id}`) >= p.state.maxBombs) return
-    this.bombManager.placeBombForced(`p${p.state.id}`, { ...p.state.position }, p.state.bombRange)
+    const activeBombs = this.bombManager.getActiveBombsFor(`p${p.state.id}`)
+    if (activeBombs >= p.state.maxBombs) return
+    const bombId = this.bombManager.placeBombForced(`p${p.state.id}`, { ...p.state.position }, p.state.bombRange)
+    p.state.activeBombs = this.bombManager.getActiveBombsFor(`p${p.state.id}`)
+    if (!this.renderer.hasEntity(bombId)) {
+      this.renderer.addBomb(bombId, p.state.position.x, p.state.position.y)
+    }
     playBombPlace()
   }
 
@@ -263,6 +293,23 @@ export class GameScene3D {
       })
       if (!safe.length) continue
 
+      const hasActiveOwnBomb = this.bombManager.getActiveBombsFor(e.state.id) > 0
+      if (hasActiveOwnBomb && e.lastBombPosition) {
+        if (e.escapePath.length === 0) {
+          e.escapePath = this.getEnemyEscapePlan(e.state.position, e.lastBombPosition, e.bombRange) ?? []
+        }
+        const escapeMove = e.escapePath.shift() ?? null
+        if (escapeMove) {
+          e.state.position.x += escapeMove.dx
+          e.state.position.y += escapeMove.dy
+          this.renderer.moveEntitySmooth(e.entityId, e.state.position.x, e.state.position.y, 8)
+          continue
+        }
+      } else if (e.lastBombPosition) {
+        e.lastBombPosition = null
+        e.escapePath = []
+      }
+
       const best = safe.reduce((b, d) => {
         const nx = e.state.position.x + d.dx, ny = e.state.position.y + d.dy
         const dist = Math.abs(nx - target.state.position.x) + Math.abs(ny - target.state.position.y)
@@ -274,20 +321,29 @@ export class GameScene3D {
       e.state.position.y += best.dy
       this.renderer.moveEntitySmooth(e.entityId, e.state.position.x, e.state.position.y, 8)
 
-      // Bomba si jugador en línea
-      for (const p of alivePlayers) {
-        const sameRow = p.state.position.y === e.state.position.y
-        const sameCol = p.state.position.x === e.state.position.x
-        const dist = Math.abs(p.state.position.x - e.state.position.x) + Math.abs(p.state.position.y - e.state.position.y)
-        if ((sameRow || sameCol) && dist <= 3) {
-          this.bombManager.placeBombForced(e.state.id, { ...e.state.position }, 2)
-          break
-        }
+      const escapePlan = this.getEnemyEscapePlan(e.state.position, e.state.position, e.bombRange)
+      const shouldBombPlayer = alivePlayers.some((p) =>
+        this.enemyShouldBombPlayer(e.state.position, p.state.position, !!escapePlan),
+      )
+      const shouldBombObstacle = this.enemyShouldBombObstacle(e.state.position, target.state.position, !!escapePlan)
+
+      if ((shouldBombPlayer || shouldBombObstacle) && this.bombManager.getActiveBombsFor(e.state.id) < 1 && escapePlan) {
+        const bombPosition = { ...e.state.position }
+        this.bombManager.placeBombForced(e.state.id, bombPosition, e.bombRange)
+        e.lastBombPosition = bombPosition
+        e.escapePath = escapePlan.slice(1)
+        const firstMove = escapePlan[0]!
+        e.state.position.x += firstMove.dx
+        e.state.position.y += firstMove.dy
+        this.renderer.moveEntitySmooth(e.entityId, e.state.position.x, e.state.position.y, 10)
+        e.aiTimer = aiDecisionIntervalMs * 0.75
+        continue
       }
+
     }
   }
 
-  private handleExplosion(cells: GridPosition[]) {
+  private handleExplosion(cells: GridPosition[], _ownerId: string) {
     const expCells = cells.map(c => ({ x: c.x, z: c.y }))
     this.renderer.addExplosion(expCells)
     playExplosion()
@@ -312,16 +368,8 @@ export class GameScene3D {
 
       // Daño a jugadores — verificar posición lógica Y posición visual (por si está en movimiento)
       for (const p of this.players) {
-        if (!p.state.isAlive || p.state.hasShield) continue
-        // Posición lógica
-        const hitLogical = p.state.position.x === cell.x && p.state.position.y === cell.y
-        // Posición visual (el sprite puede estar interpolando entre tiles)
-        const visualPos = this.renderer.getEntityVisualPos(p.entityId)
-        const hitVisual = visualPos
-          ? Math.abs(visualPos.x - cell.x) < 0.8 && Math.abs(visualPos.z - cell.y) < 0.8
-          : false
-
-        if (hitLogical || hitVisual) {
+        if (!p.state.isAlive) continue
+        if (this.isEntityHitByExplosion(cell, p.entityId, p.state.position)) {
           p.state.lives--
           if (p.state.lives <= 0) {
             p.state.isAlive = false
@@ -336,7 +384,7 @@ export class GameScene3D {
       // Daño a enemigos
       for (const e of this.enemies) {
         if (!e.state.isAlive) continue
-        if (e.state.position.x === cell.x && e.state.position.y === cell.y) {
+        if (this.isEntityHitByExplosion(cell, e.entityId, e.state.position)) {
           e.state.isAlive = false
           this.score += 100
           this.renderer.killEntity(e.entityId)
@@ -396,7 +444,168 @@ export class GameScene3D {
     const store = useGameStore.getState()
     store.setScore(this.score)
     store.setLevel(this.levelManager.getCurrentLevel())
-    store.setPlayers(this.players.map(p => ({ ...p.state })))
+    store.setPlayers(this.players.map((p) => ({
+      ...p.state,
+      activeBombs: this.bombManager.getActiveBombsFor(`p${p.state.id}`),
+    })))
+  }
+
+  private isEntityHitByExplosion(cell: GridPosition, entityId: string, logicalPos: GridPosition): boolean {
+    if (logicalPos.x === cell.x && logicalPos.y === cell.y) return true
+
+    const visualPos = this.renderer.getEntityVisualPos(entityId)
+    if (!visualPos) return false
+
+    return Math.abs(visualPos.x - cell.x) < 0.9 && Math.abs(visualPos.z - cell.y) < 0.9
+  }
+
+  private hasClearShot(from: GridPosition, to: GridPosition): boolean {
+    if (from.x !== to.x && from.y !== to.y) return false
+
+    if (from.x === to.x) {
+      const step = from.y < to.y ? 1 : -1
+      for (let y = from.y + step; y !== to.y; y += step) {
+        const block = this.grid[y]?.[from.x]
+        if (block === 'WALL' || block === 'DESTRUCTIBLE') return false
+      }
+      return true
+    }
+
+    const step = from.x < to.x ? 1 : -1
+    for (let x = from.x + step; x !== to.x; x += step) {
+      const block = this.grid[from.y]?.[x]
+      if (block === 'WALL' || block === 'DESTRUCTIBLE') return false
+    }
+    return true
+  }
+
+  private enemyShouldBombPlayer(enemyPos: GridPosition, playerPos: GridPosition, canEscape: boolean): boolean {
+    const sameRow = playerPos.y === enemyPos.y
+    const sameCol = playerPos.x === enemyPos.x
+    const dist = Math.abs(playerPos.x - enemyPos.x) + Math.abs(playerPos.y - enemyPos.y)
+
+    if (dist <= 1) {
+      return canEscape
+    }
+
+    return (sameRow || sameCol)
+      && dist <= 4
+      && this.hasClearShot(enemyPos, playerPos)
+      && canEscape
+  }
+
+  private enemyShouldBombObstacle(enemyPos: GridPosition, targetPos: GridPosition, canEscape: boolean): boolean {
+    if (!canEscape) return false
+    const dx = Math.sign(targetPos.x - enemyPos.x)
+    const dy = Math.sign(targetPos.y - enemyPos.y)
+    const candidates = [
+      { x: enemyPos.x + dx, y: enemyPos.y },
+      { x: enemyPos.x, y: enemyPos.y + dy },
+    ]
+
+    return candidates.some((cell) => this.grid[cell.y]?.[cell.x] === 'DESTRUCTIBLE')
+  }
+
+  private getEnemyEscapePlan(
+    start: GridPosition,
+    bombOrigin: GridPosition,
+    bombRange: number,
+  ): Array<{ dx: number; dy: number }> | null {
+    const hazard = this.getBlastCells(bombOrigin, bombRange)
+    const hazardKey = new Set(hazard.map((cell) => `${cell.x},${cell.y}`))
+    const visited = new Set<string>([`${start.x},${start.y}`])
+    const queue: Array<{ pos: GridPosition; path: Array<{ dx: number; dy: number }>; depth: number }> = [
+      { pos: start, path: [], depth: 0 },
+    ]
+    const directions = [
+      { dx: 0, dy: -1 },
+      { dx: 0, dy: 1 },
+      { dx: -1, dy: 0 },
+      { dx: 1, dy: 0 },
+    ]
+
+    while (queue.length > 0) {
+      const current = queue.shift()!
+      const key = `${current.pos.x},${current.pos.y}`
+      if (!hazardKey.has(key) && current.path.length > 0) return current.path
+      if (current.depth >= 4) continue
+
+      for (const move of directions) {
+        const nx = current.pos.x + move.dx
+        const ny = current.pos.y + move.dy
+        const nextKey = `${nx},${ny}`
+        if (visited.has(nextKey)) continue
+        if (!this.isWalkableForEnemy(nx, ny, start, bombOrigin)) continue
+
+        visited.add(nextKey)
+        queue.push({
+          pos: { x: nx, y: ny },
+          path: [...current.path, move],
+          depth: current.depth + 1,
+        })
+      }
+    }
+
+    return null
+  }
+
+  private getBlastCells(origin: GridPosition, range: number): GridPosition[] {
+    const cells: GridPosition[] = [{ ...origin }]
+    const directions = [
+      { dx: 0, dy: -1 },
+      { dx: 0, dy: 1 },
+      { dx: -1, dy: 0 },
+      { dx: 1, dy: 0 },
+    ]
+
+    for (const { dx, dy } of directions) {
+      for (let i = 1; i <= range; i++) {
+        const x = origin.x + dx * i
+        const y = origin.y + dy * i
+        const block = this.grid[y]?.[x]
+        if (!block || block === 'WALL') break
+        cells.push({ x, y })
+        if (block === 'DESTRUCTIBLE') break
+      }
+    }
+
+    return cells
+  }
+
+  private isWalkableForEnemy(
+    x: number,
+    y: number,
+    enemyStart: GridPosition,
+    bombOrigin: GridPosition,
+  ): boolean {
+    const block = this.grid[y]?.[x]
+    if (block !== 'EMPTY' && block !== 'POWERUP') return false
+
+    return !this.bombManager.getBombs().some((b) => {
+      if (b.position.x !== x || b.position.y !== y) return false
+      return !(x === enemyStart.x && y === enemyStart.y) && !(x === bombOrigin.x && y === bombOrigin.y)
+    })
+  }
+
+  private hasSafeAdjacentTile(position: GridPosition, bombOrigin: GridPosition): boolean {
+    const directions = [
+      { dx: 0, dy: -1 },
+      { dx: 0, dy: 1 },
+      { dx: -1, dy: 0 },
+      { dx: 1, dy: 0 },
+    ]
+
+    return directions.some(({ dx, dy }) => {
+      const nx = position.x + dx
+      const ny = position.y + dy
+      const block = this.grid[ny]?.[nx]
+      if (block !== 'EMPTY' && block !== 'POWERUP') return false
+      if (this.bombManager.getBombs().some((b) => b.position.x === nx && b.position.y === ny)) return false
+
+      const sameColumnInRange = nx === bombOrigin.x && Math.abs(ny - bombOrigin.y) <= 2
+      const sameRowInRange = ny === bombOrigin.y && Math.abs(nx - bombOrigin.x) <= 2
+      return !sameColumnInRange && !sameRowInRange
+    })
   }
 
   private checkVictory() {
@@ -426,8 +635,8 @@ export class GameScene3D {
   }
 
   destroy() {
-    window.removeEventListener('keydown', () => {})
-    window.removeEventListener('keyup', () => {})
+    window.removeEventListener('keydown', this.handleKeyDown)
+    window.removeEventListener('keyup', this.handleKeyUp)
     this.renderer.destroyMinimap()
     this.renderer.destroy()
   }
